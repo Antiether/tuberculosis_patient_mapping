@@ -39,24 +39,21 @@ class StatsAndCharts extends StatelessWidget {
       children: [
         // Latency and Near-Real-Time indicator badge
         Container(
-          margin: const EdgeInsets.only(bottom: 12),
+          margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF064E3B).withAlpha(100),
+            color: const Color(0xFF064E3B).withAlpha(65),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0xFF10B981).withAlpha(150)),
+            border: Border.all(color: const Color(0xFF10B981).withAlpha(110)),
           ),
           child: Row(
             children: [
               Container(
-                width: 10,
-                height: 10,
+                width: 8,
+                height: 8,
                 decoration: const BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Color(0xFF10B981),
-                  boxShadow: [
-                    BoxShadow(color: Color(0xFF10B981), blurRadius: 6, spreadRadius: 2),
-                  ],
+                  color: Color(0xFF34D399),
                 ),
               ),
               const SizedBox(width: 10),
@@ -65,21 +62,20 @@ class StatsAndCharts extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'STATUS SURVEILANS: NEAR REAL-TIME AKTIF',
+                      'Surveilans Near Real-Time Aktif',
                       style: TextStyle(
                         color: Color(0xFF34D399),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.5,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
                       latestLog != null
-                          ? 'Pembaruan terakhir: ${latestLog!.aksi} (Latensi proses: ${latestLog!.latensiMs} ms)'
-                          : 'Sinkronisasi siap. Latensi rata-rata pengujian lokal: ~120 ms',
-                      style: TextStyle(
-                        color: Colors.grey.shade300,
-                        fontSize: 9.5,
+                          ? 'Pembaruan terakhir: ${latestLog!.aksi} (${latestLog!.latensiMs} ms)'
+                          : 'Sinkronisasi siap • Latensi lokal ~120 ms',
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontSize: 10,
                       ),
                     ),
                   ],

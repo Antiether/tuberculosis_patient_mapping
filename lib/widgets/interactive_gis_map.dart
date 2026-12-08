@@ -1,26 +1,33 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/tb_models.dart';
-import '../data/mock_data.dart';
 
 enum MapDrillLevel { kota, kecamatan, kelurahan }
 
 class InteractiveGisMap extends StatefulWidget {
   final List<KecamatanData> kecamatanList;
+  final List<KelurahanData> kelurahanList;
   final List<FaskesData> faskesList;
+  final List<PatientProfile> patientList;
+  final List<CaseRecord> caseRecords;
   final KecamatanData? selectedKecamatan;
   final Function(KecamatanData?) onSelectKecamatan;
   final Function(FaskesData) onSelectFaskes;
   final bool isCompact;
+  final bool isPublicGuest;
 
   const InteractiveGisMap({
     super.key,
     required this.kecamatanList,
+    this.kelurahanList = const [],
     required this.faskesList,
+    this.patientList = const [],
+    this.caseRecords = const [],
     required this.selectedKecamatan,
     required this.onSelectKecamatan,
     required this.onSelectFaskes,
     this.isCompact = false,
+    this.isPublicGuest = false,
   });
 
   @override
@@ -28,24 +35,36 @@ class InteractiveGisMap extends StatefulWidget {
 }
 
 class _InteractiveGisMapState extends State<InteractiveGisMap> {
-  final TransformationController _transformController = TransformationController();
-  final bool _showFaskesMarkers = true;
-  final bool _showLabels = true;
-  final bool _showCasesBadge = true;
-
+  final TransformationController _transformController =
+      TransformationController();
+  bool _showFaskesMarkers = true;
   bool _isLegendExpanded = false;
 
-  // State Drill-Down Pemetaan Bertingkat: Kota -> Kecamatan -> Kelurahan
+  // State Drill-Down Pemetaan Bertingkat: Kota -> Kecamatan -> Kelurahan/Desa
   MapDrillLevel _drillLevel = MapDrillLevel.kota;
   KecamatanData? _activeKecamatan;
   KelurahanData? _activeKelurahan;
-
-  final List<KelurahanData> _allKelurahan = MockDataRepository.getInitialKelurahanList();
 
   static const double mapCanvasWidth = 1000.0;
   static const double mapCanvasHeight = 900.0;
 
   bool _hasInitialCentered = false;
+
+  // Cache centroid poligon agar tidak dihitung ulang tiap frame
+  static final Map<String, Offset> _centroidCache = {
+    for (final entry in _districtPolygons.entries)
+      entry.key: _computeCentroid(entry.value),
+  };
+
+  static Offset _computeCentroid(List<Offset> points) {
+    double sumX = 0;
+    double sumY = 0;
+    for (final p in points) {
+      sumX += p.dx;
+      sumY += p.dy;
+    }
+    return Offset(sumX / points.length, sumY / points.length);
+  }
 
   @override
   void initState() {
@@ -59,9 +78,14 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
   @override
   void didUpdateWidget(covariant InteractiveGisMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.selectedKecamatan != null && widget.selectedKecamatan != _activeKecamatan) {
+    if (widget.selectedKecamatan != null &&
+        widget.selectedKecamatan != _activeKecamatan) {
       _activeKecamatan = widget.selectedKecamatan;
       _drillLevel = MapDrillLevel.kecamatan;
+      _activeKelurahan = null;
+    } else if (widget.selectedKecamatan == null && _activeKecamatan != null) {
+      _drillLevel = MapDrillLevel.kota;
+      _activeKecamatan = null;
       _activeKelurahan = null;
     }
   }
@@ -72,17 +96,21 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
     super.dispose();
   }
 
-  void _centerAndFitMap(Size viewportSize, {Offset? targetCentroid, double zoomFactor = 1.0}) {
+  void _centerAndFitMap(
+    Size viewportSize, {
+    Offset? targetCentroid,
+    double zoomFactor = 1.0,
+  }) {
     if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
 
     final scaleX = viewportSize.width / mapCanvasWidth;
     final scaleY = viewportSize.height / mapCanvasHeight;
-    double scale = (scaleX < scaleY ? scaleX : scaleY) * (widget.isCompact ? 1.05 : 0.95);
+    double scale =
+        (scaleX < scaleY ? scaleX : scaleY) * (widget.isCompact ? 1.05 : 0.94);
     scale *= zoomFactor;
 
-    double dx;
-    double dy;
-
+    final double dx;
+    final double dy;
     if (targetCentroid != null) {
       dx = (viewportSize.width / 2) - (targetCentroid.dx * scale);
       dy = (viewportSize.height / 2) - (targetCentroid.dy * scale);
@@ -91,8 +119,7 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
       dy = (viewportSize.height - (mapCanvasHeight * scale)) / 2;
     }
 
-    final matrix = Matrix4.identity();
-    matrix.setTranslationRaw(dx, dy, 0.0);
+    final matrix = Matrix4.identity()..setTranslationRaw(dx, dy, 0.0);
     _transformController.value = matrix.scaledByDouble(scale, scale, 1.0, 1.0);
   }
 
@@ -104,9 +131,8 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
     });
     widget.onSelectKecamatan(kec);
 
-    final points = _districtPolygons[kec.id];
-    if (points != null && points.isNotEmpty) {
-      final centroid = _calculateCentroid(points);
+    final centroid = _centroidCache[kec.id];
+    if (centroid != null) {
       _centerAndFitMap(viewportSize, targetCentroid: centroid, zoomFactor: 2.2);
     }
   }
@@ -115,6 +141,13 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
     setState(() {
       _activeKelurahan = kel;
       _drillLevel = MapDrillLevel.kelurahan;
+    });
+  }
+
+  void _drillUpToKecamatan() {
+    setState(() {
+      _activeKelurahan = null;
+      _drillLevel = MapDrillLevel.kecamatan;
     });
   }
 
@@ -129,21 +162,46 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
   }
 
   void _zoomIn() {
-    _transformController.value = _transformController.value.scaledByDouble(1.25, 1.25, 1.0, 1.0);
+    _transformController.value =
+        _transformController.value.scaledByDouble(1.25, 1.25, 1.0, 1.0);
   }
 
   void _zoomOut() {
-    _transformController.value = _transformController.value.scaledByDouble(0.8, 0.8, 1.0, 1.0);
+    _transformController.value =
+        _transformController.value.scaledByDouble(0.8, 0.8, 1.0, 1.0);
+  }
+
+  List<KelurahanData> _resolveKelurahanForKecamatan(KecamatanData kec) {
+    final live =
+        widget.kelurahanList.where((k) => k.kecamatanId == kec.id).toList();
+    if (live.isNotEmpty) return live;
+
+    // Fallback proporsional bila kelurahan belum terdata di master
+    final count = kec.daftarKelurahan.isEmpty ? 1 : kec.daftarKelurahan.length;
+    return kec.daftarKelurahan.map((name) {
+      return KelurahanData(
+        id: 'kel_${name.toLowerCase().replaceAll(' ', '_')}',
+        nama: name,
+        kecamatanId: kec.id,
+        jumlahKasus: (kec.jumlahKasus / count).round(),
+        jumlahPenduduk: (kec.jumlahPenduduk / count).round(),
+      );
+    }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
+    final kecById = {for (final k in widget.kecamatanList) k.id: k};
+    final faskesById = {for (final f in widget.faskesList) f.id: f};
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
-        final isSmallScreen = constraints.maxWidth < 650;
+        final isSmallScreen = constraints.maxWidth < 680;
 
-        if (!_hasInitialCentered && viewportSize.width > 0 && viewportSize.height > 0) {
+        if (!_hasInitialCentered &&
+            viewportSize.width > 0 &&
+            viewportSize.height > 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               _centerAndFitMap(viewportSize);
@@ -152,371 +210,504 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
           });
         }
 
-        // Sub-kelurahan jika sedang di level kecamatan
-        List<KelurahanData> activeKelurahanList = [];
-        if (_activeKecamatan != null) {
-          activeKelurahanList = _allKelurahan.where((k) => k.kecamatanId == _activeKecamatan!.id).toList();
-          if (activeKelurahanList.isEmpty) {
-            // Fallback dari daftar kelurahan di KecamatanData
-            activeKelurahanList = _activeKecamatan!.daftarKelurahan.map((name) {
-              return KelurahanData(
-                id: 'kel_${name.toLowerCase().replaceAll(' ', '_')}',
-                nama: name,
-                kecamatanId: _activeKecamatan!.id,
-                jumlahKasus: (_activeKecamatan!.jumlahKasus / _activeKecamatan!.daftarKelurahan.length).round(),
-                jumlahPenduduk: (_activeKecamatan!.jumlahPenduduk / _activeKecamatan!.daftarKelurahan.length).round(),
-              );
-            }).toList();
-          }
-        }
+        final activeKelurahanList = _activeKecamatan != null
+            ? _resolveKelurahanForKecamatan(_activeKecamatan!)
+            : const <KelurahanData>[];
 
-        return Container(
-          width: double.infinity,
-          height: double.infinity,
-          color: const Color(0xFF090E1A),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              InteractiveViewer(
-                transformationController: _transformController,
-                minScale: 0.2,
-                maxScale: 6.0,
-                boundaryMargin: const EdgeInsets.all(2500),
-                constrained: false,
-                child: SizedBox(
-                  width: mapCanvasWidth,
-                  height: mapCanvasHeight,
-                  child: Stack(
-                    children: [
-                      // 1. Basemap Laut & Grid
-                      CustomPaint(
-                        size: const Size(mapCanvasWidth, mapCanvasHeight),
-                        painter: _BandarLampungBasemapPainter(),
-                      ),
-
-                      // 2. Poligon Wilayah 20 Kecamatan
-                      ..._districtPolygons.entries.map((entry) {
-                        final kecId = entry.key;
-                        final points = entry.value;
-
-                        final kec = widget.kecamatanList.firstWhere(
-                          (k) => k.id == kecId,
-                          orElse: () => widget.kecamatanList.first,
-                        );
-
-                        final isCurrentKec = _activeKecamatan?.id == kec.id;
-                        final isDrilled = _drillLevel != MapDrillLevel.kota;
-
-                        final riskColor = _getRiskColor(kec.riskLevel);
-                        final fillAlpha = isDrilled
-                            ? (isCurrentKec ? 210 : 35)
-                            : (widget.selectedKecamatan?.id == kec.id ? 190 : 95);
-
-                        return Positioned.fill(
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(widget.isCompact ? 0 : 14),
+          child: Container(
+            width: double.infinity,
+            height: double.infinity,
+            decoration: BoxDecoration(
+              color: const Color(0xFF070C17),
+              border: widget.isCompact
+                  ? null
+                  : Border.all(color: const Color(0xFF1E293B)),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                InteractiveViewer(
+                  transformationController: _transformController,
+                  minScale: 0.25,
+                  maxScale: 6.0,
+                  boundaryMargin: const EdgeInsets.all(2400),
+                  constrained: false,
+                  child: SizedBox(
+                    width: mapCanvasWidth,
+                    height: mapCanvasHeight,
+                    child: Stack(
+                      children: [
+                        // 1. Basemap Laut & Grid (di-cache via RepaintBoundary)
+                        const RepaintBoundary(
                           child: CustomPaint(
-                            painter: _DistrictPolygonPainter(
-                              points: points,
-                              fillColor: riskColor.withAlpha(fillAlpha),
-                              strokeColor: isCurrentKec
-                                  ? Colors.white
-                                  : (isDrilled ? Colors.blueGrey.withAlpha(60) : riskColor.withAlpha(220)),
-                              strokeWidth: isCurrentKec ? 3.5 : 1.2,
-                              glow: isCurrentKec,
+                            size: Size(mapCanvasWidth, mapCanvasHeight),
+                            painter: _BandarLampungBasemapPainter(),
+                          ),
+                        ),
+
+                        // 2. Seluruh 20 Poligon Kecamatan dalam 1 CustomPainter
+                        RepaintBoundary(
+                          child: CustomPaint(
+                            size: const Size(mapCanvasWidth, mapCanvasHeight),
+                            painter: _AllDistrictsPainter(
+                              polygons: _districtPolygons,
+                              kecById: kecById,
+                              activeKecamatanId: _activeKecamatan?.id,
+                              selectedKecamatanId: widget.selectedKecamatan?.id,
+                              isDrilled: _drillLevel != MapDrillLevel.kota,
                             ),
                           ),
-                        );
-                      }),
+                        ),
 
-                      // 3. Label & Badge Interaktif Tiap Kecamatan (Level Kota)
-                      if (_drillLevel == MapDrillLevel.kota)
-                        ..._districtPolygons.entries.map((entry) {
-                          final kecId = entry.key;
-                          final points = entry.value;
+                        // 3. Label & Badge Kecamatan (Level Kota)
+                        if (_drillLevel == MapDrillLevel.kota)
+                          ..._districtPolygons.keys.map((kecId) {
+                            final kec = kecById[kecId];
+                            if (kec == null) return const SizedBox.shrink();
 
-                          final kec = widget.kecamatanList.firstWhere(
-                            (k) => k.id == kecId,
-                            orElse: () => widget.kecamatanList.first,
-                          );
+                            final isSelected =
+                                widget.selectedKecamatan?.id == kec.id;
+                            final riskColor = _getRiskColor(kec.riskLevel);
+                            final centroid = _centroidCache[kecId]!;
 
-                          final isSelected = widget.selectedKecamatan?.id == kec.id;
-                          final riskColor = _getRiskColor(kec.riskLevel);
-                          final centroid = _calculateCentroid(points);
-
-                          return Positioned(
-                            left: centroid.dx - 60,
-                            top: centroid.dy - 28,
-                            child: GestureDetector(
-                              onTap: () => _drillDownToKecamatan(kec, viewportSize),
-                              behavior: HitTestBehavior.opaque,
-                              child: Tooltip(
-                                message: 'Klik untuk masuk ke tingkat Kelurahan di ${kec.nama}',
-                                child: Container(
-                                  width: 120,
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? Colors.black.withAlpha(230) : Colors.black.withAlpha(140),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: isSelected ? Colors.white : riskColor.withAlpha(180),
-                                      width: isSelected ? 1.6 : 0.8,
+                            return Positioned(
+                              left: centroid.dx - 58,
+                              top: centroid.dy - 24,
+                              child: GestureDetector(
+                                onTap: () =>
+                                    _drillDownToKecamatan(kec, viewportSize),
+                                behavior: HitTestBehavior.opaque,
+                                child: Tooltip(
+                                  message:
+                                      'Klik untuk meninjau kelurahan/desa di Kec. ${kec.nama}',
+                                  child: Container(
+                                    width: 116,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
                                     ),
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (_showLabels)
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? const Color(0xFF0F172A)
+                                              .withAlpha(245)
+                                          : const Color(0xFF0B1120)
+                                              .withAlpha(195),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? Colors.white
+                                            : riskColor.withAlpha(180),
+                                        width: isSelected ? 1.5 : 0.9,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
                                         Text(
-                                          kec.nama.replaceAll('Tanjung Karang ', 'TK ').replaceAll('Teluk Betung ', 'TB '),
+                                          kec.nama
+                                              .replaceAll(
+                                                'Tanjung Karang ',
+                                                'TK ',
+                                              )
+                                              .replaceAll(
+                                                'Teluk Betung ',
+                                                'TB ',
+                                              ),
                                           textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
                                             color: Colors.white,
-                                            shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
+                                            letterSpacing: 0.1,
                                           ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                      if (_showCasesBadge)
+                                        const SizedBox(height: 2),
                                         Container(
-                                          margin: const EdgeInsets.only(top: 2),
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
                                           decoration: BoxDecoration(
                                             color: riskColor,
-                                            borderRadius: BorderRadius.circular(6),
+                                            borderRadius:
+                                                BorderRadius.circular(5),
                                           ),
                                           child: Text(
-                                            '${kec.jumlahKasus} Kasus (Zoom 🔍)',
+                                            '${kec.jumlahKasus} kasus',
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 8.5,
-                                              fontWeight: FontWeight.bold,
+                                              fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                         ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          );
-                        }),
+                            );
+                          }),
 
-                      // 4. Sub-Kelurahan View (Tampil Saat Drill-Down ke Kecamatan)
-                      if (_drillLevel != MapDrillLevel.kota && _activeKecamatan != null)
-                        ..._renderKelurahanClusters(activeKelurahanList),
+                        // 4. Node Kelurahan/Desa (Saat Drill-Down ke Kecamatan)
+                        if (_drillLevel != MapDrillLevel.kota &&
+                            _activeKecamatan != null)
+                          ..._renderKelurahanClusters(activeKelurahanList),
 
-                      // 5. Marker Faskes (Puskesmas / RS TCM)
-                      if (_showFaskesMarkers)
-                        ...widget.faskesList.map((faskes) {
-                          final point = _geoToCanvas(faskes.lat, faskes.lng);
-                          final isRS = faskes.tipe.contains('Rumah Sakit');
+                        // 5. Marker Faskes (RSUD / Puskesmas)
+                        if (_showFaskesMarkers)
+                          ...widget.faskesList.map((faskes) {
+                            final point = _geoToCanvas(faskes.lat, faskes.lng);
+                            final isRS = faskes.tipe.contains('Rumah Sakit');
 
-                          return Positioned(
-                            left: point.dx - 13,
-                            top: point.dy - 13,
-                            child: Tooltip(
-                              message: '${faskes.nama}\n${faskes.alamat}\n${faskes.hasTCM ? "Fasilitas TCM Tersedia" : ""}',
-                              child: InkWell(
-                                onTap: () => widget.onSelectFaskes(faskes),
-                                child: Container(
-                                  width: 26,
-                                  height: 26,
-                                  decoration: BoxDecoration(
-                                    color: isRS ? const Color(0xFFEF4444) : const Color(0xFF0284C7),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 2),
-                                    boxShadow: [
-                                      BoxShadow(color: Colors.black.withAlpha(128), blurRadius: 6, offset: const Offset(0, 2)),
-                                    ],
-                                  ),
-                                  child: Icon(
-                                    isRS ? Icons.local_hospital : Icons.medical_services,
-                                    size: 14,
-                                    color: Colors.white,
+                            return Positioned(
+                              left: point.dx - 13,
+                              top: point.dy - 13,
+                              child: Tooltip(
+                                message:
+                                    '${faskes.nama}\n${faskes.alamat}${faskes.hasTCM ? "\nTCM GeneXpert Aktif" : ""}',
+                                child: InkWell(
+                                  onTap: () => widget.onSelectFaskes(faskes),
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: isRS
+                                          ? const Color(0xFFEF4444)
+                                          : const Color(0xFF0284C7),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 1.8,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withAlpha(120),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Icon(
+                                      isRS
+                                          ? Icons.local_hospital
+                                          : Icons.medical_services,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          );
-                        }),
-                    ],
-                  ),
-                ),
-              ),
-
-              // BREADCRUMB NAVIGASI BERTINGKAT (Kota -> Kecamatan -> Kelurahan)
-              Positioned(
-                top: 12,
-                left: 12,
-                right: widget.selectedKecamatan != null ? (isSmallScreen ? 12 : 270) : 12,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A).withAlpha(240),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF334155)),
-                    boxShadow: [BoxShadow(color: Colors.black.withAlpha(120), blurRadius: 10)],
-                  ),
-                  child: Row(
-                    children: [
-                      InkWell(
-                        onTap: () => _drillUpToKota(viewportSize),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.public, color: Color(0xFF38BDF8), size: 16),
-                            const SizedBox(width: 4),
-                            Text(
-                              isSmallScreen ? 'Kota BDL' : 'Kota Bandar Lampung',
-                              style: TextStyle(
-                                color: _drillLevel == MapDrillLevel.kota ? Colors.white : const Color(0xFF38BDF8),
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_activeKecamatan != null) ...[
-                        const Icon(Icons.chevron_right, color: Colors.grey, size: 16),
-                        InkWell(
-                          onTap: () => _drillDownToKecamatan(_activeKecamatan!, viewportSize),
-                          child: Text(
-                            'Kec. ${_activeKecamatan!.nama}',
-                            style: TextStyle(
-                              color: _drillLevel == MapDrillLevel.kecamatan ? Colors.white : const Color(0xFF38BDF8),
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
+                            );
+                          }),
                       ],
-                      if (_activeKelurahan != null) ...[
-                        const Icon(Icons.chevron_right, color: Colors.grey, size: 16),
-                        Text(
-                          'Kel. ${_activeKelurahan!.nama}',
-                          style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                      const Spacer(),
-                      if (_drillLevel != MapDrillLevel.kota)
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Color(0xFF0284C7)),
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: () => _drillUpToKota(viewportSize),
-                          icon: const Icon(Icons.arrow_upward, size: 12),
-                          label: const Text('Ke Tingkat Kota', style: TextStyle(fontSize: 10)),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
 
-              // Kontrol Zoom di pojok kanan bawah
-              Positioned(
-                right: 12,
-                bottom: 12,
-                child: Column(
-                  children: [
-                    _MapControlButton(icon: Icons.add, tooltip: 'Perbesar Peta', onTap: _zoomIn),
-                    const SizedBox(height: 6),
-                    _MapControlButton(icon: Icons.remove, tooltip: 'Perkecil Peta', onTap: _zoomOut),
-                    const SizedBox(height: 6),
-                    _MapControlButton(icon: Icons.crop_free, tooltip: 'Pusatkan Peta', onTap: () => _centerAndFitMap(viewportSize)),
-                  ],
-                ),
-              ),
-
-              // Legenda Kerawanan Collapsible
-              Positioned(
-                left: 12,
-                bottom: 12,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A).withAlpha(235),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF334155)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      InkWell(
-                        onTap: () => setState(() => _isLegendExpanded = !_isLegendExpanded),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.info_outline, color: Color(0xFF38BDF8), size: 14),
-                            const SizedBox(width: 6),
-                            Text(
-                              _drillLevel == MapDrillLevel.kota ? 'Legenda Kasus Kota' : 'Legenda Kasus Kelurahan',
-                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(_isLegendExpanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up, color: Colors.white60, size: 16),
-                          ],
-                        ),
-                      ),
-                      if (_isLegendExpanded || !isSmallScreen) ...[
-                        const SizedBox(height: 6),
-                        _LegendRow(color: const Color(0xFFDC2626), label: _drillLevel == MapDrillLevel.kota ? 'Tinggi (≥ 35 Kasus)' : 'Tinggi (≥ 8 Kasus)'),
-                        const SizedBox(height: 4),
-                        _LegendRow(color: const Color(0xFFF59E0B), label: _drillLevel == MapDrillLevel.kota ? 'Sedang (18–34 Kasus)' : 'Sedang (4–7 Kasus)'),
-                        const SizedBox(height: 4),
-                        _LegendRow(color: const Color(0xFF10B981), label: _drillLevel == MapDrillLevel.kota ? 'Rendah (< 18 Kasus)' : 'Rendah (< 4 Kasus)'),
-                        const SizedBox(height: 4),
-                        _LegendRow(color: const Color(0xFFEF4444), label: 'Faskes Rujukan TCM', isCircle: true),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-
-              // Modal Detail Wilayah Terpilih (Kecamatan atau Kelurahan)
-              if (widget.selectedKecamatan != null)
+                // Breadcrumb Navigasi Bertingkat (Kota -> Kecamatan -> Kelurahan/Desa)
                 Positioned(
-                  top: 54,
-                  right: 12,
-                  child: _SelectedKecamatanCard(
-                    kecamatan: widget.selectedKecamatan!,
-                    activeKelurahan: _activeKelurahan,
-                    isSmall: isSmallScreen,
-                    drillLevel: _drillLevel,
-                    onDrillToKelurahan: _drillDownToKelurahan,
-                    onClose: () => widget.onSelectKecamatan(null),
+                  top: 12,
+                  left: 12,
+                  right: widget.selectedKecamatan != null
+                      ? (isSmallScreen ? 12 : 332)
+                      : 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A).withAlpha(242),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF1E293B)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(110),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        InkWell(
+                          onTap: () => _drillUpToKota(viewportSize),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.layers_outlined,
+                                color: Color(0xFF38BDF8),
+                                size: 15,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                isSmallScreen
+                                    ? 'Kota BDL'
+                                    : 'Kota Bandar Lampung',
+                                style: TextStyle(
+                                  color: _drillLevel == MapDrillLevel.kota
+                                      ? Colors.white
+                                      : const Color(0xFF38BDF8),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_activeKecamatan != null) ...[
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 4),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: Color(0xFF64748B),
+                              size: 15,
+                            ),
+                          ),
+                          Flexible(
+                            child: InkWell(
+                              onTap: _drillUpToKecamatan,
+                              child: Text(
+                                'Kec. ${_activeKecamatan!.nama}',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color:
+                                      _drillLevel == MapDrillLevel.kecamatan
+                                          ? Colors.white
+                                          : const Color(0xFF38BDF8),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (_activeKelurahan != null) ...[
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 4),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: Color(0xFF64748B),
+                              size: 15,
+                            ),
+                          ),
+                          Flexible(
+                            child: Text(
+                              'Kel. ${_activeKelurahan!.nama}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFFBBF24),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const Spacer(),
+                        if (_drillLevel != MapDrillLevel.kota)
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFF38BDF8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => _drillUpToKota(viewportSize),
+                            icon: const Icon(Icons.arrow_upward, size: 13),
+                            label: const Text(
+                              'Kota',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-            ],
+
+                // Kontrol Peta (Toggle Faskes, Zoom In/Out, Reset)
+                Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: Column(
+                    children: [
+                      _MapControlButton(
+                        icon: _showFaskesMarkers
+                            ? Icons.local_hospital
+                            : Icons.local_hospital_outlined,
+                        tooltip: _showFaskesMarkers
+                            ? 'Sembunyikan Marker Faskes'
+                            : 'Tampilkan Marker Faskes',
+                        isActive: _showFaskesMarkers,
+                        onTap: () => setState(
+                          () => _showFaskesMarkers = !_showFaskesMarkers,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _MapControlButton(
+                        icon: Icons.add,
+                        tooltip: 'Perbesar Peta',
+                        onTap: _zoomIn,
+                      ),
+                      const SizedBox(height: 6),
+                      _MapControlButton(
+                        icon: Icons.remove,
+                        tooltip: 'Perkecil Peta',
+                        onTap: _zoomOut,
+                      ),
+                      const SizedBox(height: 6),
+                      _MapControlButton(
+                        icon: Icons.center_focus_strong_outlined,
+                        tooltip: 'Pusatkan Peta',
+                        onTap: () => _centerAndFitMap(viewportSize),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Legenda Kerawanan Collapsible
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A).withAlpha(240),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF1E293B)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          onTap: () => setState(
+                            () => _isLegendExpanded = !_isLegendExpanded,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.info_outline,
+                                color: Color(0xFF38BDF8),
+                                size: 14,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _drillLevel == MapDrillLevel.kota
+                                    ? 'Zonasi Kecamatan'
+                                    : 'Zonasi Kelurahan/Desa',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                _isLegendExpanded
+                                    ? Icons.keyboard_arrow_down
+                                    : Icons.keyboard_arrow_up,
+                                color: Colors.white60,
+                                size: 15,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_isLegendExpanded || !isSmallScreen) ...[
+                          const SizedBox(height: 6),
+                          _LegendRow(
+                            color: const Color(0xFFDC2626),
+                            label: _drillLevel == MapDrillLevel.kota
+                                ? 'Tinggi (≥ 35 kasus)'
+                                : 'Tinggi (≥ 8 kasus)',
+                          ),
+                          const SizedBox(height: 4),
+                          _LegendRow(
+                            color: const Color(0xFFF59E0B),
+                            label: _drillLevel == MapDrillLevel.kota
+                                ? 'Sedang (18–34 kasus)'
+                                : 'Sedang (4–7 kasus)',
+                          ),
+                          const SizedBox(height: 4),
+                          _LegendRow(
+                            color: const Color(0xFF10B981),
+                            label: _drillLevel == MapDrillLevel.kota
+                                ? 'Rendah (< 18 kasus)'
+                                : 'Rendah (< 4 kasus)',
+                          ),
+                          const SizedBox(height: 4),
+                          const _LegendRow(
+                            color: Color(0xFFEF4444),
+                            label: 'RSUD / Faskes Rujukan',
+                            isCircle: true,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Panel Inspector Wilayah & Daftar Pasien per Kelurahan/Desa
+                if (widget.selectedKecamatan != null)
+                  Positioned(
+                    top: isSmallScreen ? 56 : 12,
+                    right: 12,
+                    bottom: isSmallScreen ? null : 60,
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: _RegionInspectorPanel(
+                        kecamatan: widget.selectedKecamatan!,
+                        kelurahanList: activeKelurahanList,
+                        activeKelurahan: _activeKelurahan,
+                        patientList: widget.patientList,
+                        caseRecords: widget.caseRecords,
+                        faskesById: faskesById,
+                        isSmall: isSmallScreen,
+                        isPublicGuest: widget.isPublicGuest,
+                        onDrillToKelurahan: _drillDownToKelurahan,
+                        onBackToKecamatan: _drillUpToKecamatan,
+                        onClose: () => _drillUpToKota(viewportSize),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  // Render Sub-Kelurahan di dalam batas kecamatan yang di-zoom
   List<Widget> _renderKelurahanClusters(List<KelurahanData> kelurahanList) {
-    if (_activeKecamatan == null) return [];
-    final points = _districtPolygons[_activeKecamatan!.id];
-    if (points == null || points.isEmpty) return [];
+    if (_activeKecamatan == null) return const [];
+    final centroid = _centroidCache[_activeKecamatan!.id];
+    if (centroid == null) return const [];
 
-    final centroid = _calculateCentroid(points);
     final count = kelurahanList.length;
     final List<Widget> widgets = [];
 
-    // Distribusikan kelurahan secara radial di sekitar centroid kecamatan
     for (int i = 0; i < count; i++) {
       final kel = kelurahanList[i];
+      // Susun 2 cincin jika > 6 kelurahan agar label tidak tumpang tindih
+      final bool outerRing = count > 6 && i.isOdd;
       final angle = (i * 2 * math.pi) / count;
-      final distance = 46.0;
+      final distance = outerRing ? 82.0 : 48.0;
 
       final posX = centroid.dx + (distance * math.cos(angle));
       final posY = centroid.dy + (distance * math.sin(angle));
@@ -526,50 +717,67 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
 
       widgets.add(
         Positioned(
-          left: posX - 48,
+          left: posX - 50,
           top: posY - 22,
           child: GestureDetector(
             onTap: () => _drillDownToKelurahan(kel),
-            child: Container(
-              width: 96,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-              decoration: BoxDecoration(
-                color: isSelected ? Colors.black.withAlpha(240) : const Color(0xFF0F172A).withAlpha(190),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isSelected ? const Color(0xFFFBBF24) : riskColor,
-                  width: isSelected ? 2.0 : 1.0,
+            child: Tooltip(
+              message: 'Klik untuk lihat daftar pasien di Kel. ${kel.nama}',
+              child: Container(
+                width: 100,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? const Color(0xFF0F172A).withAlpha(248)
+                      : const Color(0xFF0B1120).withAlpha(215),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isSelected ? const Color(0xFFFBBF24) : riskColor,
+                    width: isSelected ? 1.8 : 1.0,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: (isSelected ? const Color(0xFFFBBF24) : riskColor)
+                          .withAlpha(isSelected ? 120 : 50),
+                      blurRadius: isSelected ? 10 : 4,
+                    ),
+                  ],
                 ),
-                boxShadow: [
-                  BoxShadow(color: riskColor.withAlpha(100), blurRadius: isSelected ? 12 : 4),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Kel. ${kel.nama}',
-                    style: TextStyle(
-                      color: isSelected ? const Color(0xFFFBBF24) : Colors.white,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.bold,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      kel.nama,
+                      style: TextStyle(
+                        color:
+                            isSelected ? const Color(0xFFFBBF24) : Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Container(
-                    margin: const EdgeInsets.only(top: 2),
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: riskColor,
-                      borderRadius: BorderRadius.circular(4),
+                    const SizedBox(height: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: riskColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        '${kel.jumlahKasus} kasus',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    child: Text(
-                      '${kel.jumlahKasus} Kasus',
-                      style: const TextStyle(color: Colors.white, fontSize: 8.5, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -597,17 +805,7 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
     return Offset(paddingX + (normX * usableW), paddingY + (normY * usableH));
   }
 
-  Offset _calculateCentroid(List<Offset> points) {
-    double sumX = 0;
-    double sumY = 0;
-    for (var p in points) {
-      sumX += p.dx;
-      sumY += p.dy;
-    }
-    return Offset(sumX / points.length, sumY / points.length);
-  }
-
-  Color _getRiskColor(RiskLevel level) {
+  static Color _getRiskColor(RiskLevel level) {
     switch (level) {
       case RiskLevel.high:
         return const Color(0xFFDC2626);
@@ -642,62 +840,81 @@ class _InteractiveGisMapState extends State<InteractiveGisMap> {
   };
 }
 
-class _DistrictPolygonPainter extends CustomPainter {
-  final List<Offset> points;
-  final Color fillColor;
-  final Color strokeColor;
-  final double strokeWidth;
-  final bool glow;
+/// Menggambar seluruh 20 poligon kecamatan dalam 1 CustomPainter agar ringan
+class _AllDistrictsPainter extends CustomPainter {
+  final Map<String, List<Offset>> polygons;
+  final Map<String, KecamatanData> kecById;
+  final String? activeKecamatanId;
+  final String? selectedKecamatanId;
+  final bool isDrilled;
 
-  _DistrictPolygonPainter({
-    required this.points,
-    required this.fillColor,
-    required this.strokeColor,
-    required this.strokeWidth,
-    required this.glow,
+  _AllDistrictsPainter({
+    required this.polygons,
+    required this.kecById,
+    required this.activeKecamatanId,
+    required this.selectedKecamatanId,
+    required this.isDrilled,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (points.isEmpty) return;
-
-    final path = Path()..moveTo(points.first.dx, points.first.dy);
-    for (int i = 1; i < points.length; i++) {
-      path.lineTo(points[i].dx, points[i].dy);
-    }
-    path.close();
-
-    final fillPaint = Paint()..color = fillColor..style = PaintingStyle.fill;
-    canvas.drawPath(path, fillPaint);
-
-    if (glow) {
-      final glowPaint = Paint()
-        ..color = strokeColor.withAlpha(128)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth + 6
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
-      canvas.drawPath(path, glowPaint);
-    }
-
+    final fillPaint = Paint()..style = PaintingStyle.fill;
     final strokePaint = Paint()
-      ..color = strokeColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, strokePaint);
+
+    for (final entry in polygons.entries) {
+      final kecId = entry.key;
+      final points = entry.value;
+      if (points.isEmpty) continue;
+
+      final kec = kecById[kecId];
+      if (kec == null) continue;
+
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
+      for (int i = 1; i < points.length; i++) {
+        path.lineTo(points[i].dx, points[i].dy);
+      }
+      path.close();
+
+      final isCurrentKec = activeKecamatanId == kecId;
+      final riskColor = _InteractiveGisMapState._getRiskColor(kec.riskLevel);
+      final fillAlpha = isDrilled
+          ? (isCurrentKec ? 185 : 30)
+          : (selectedKecamatanId == kecId ? 180 : 90);
+
+      fillPaint.color = riskColor.withAlpha(fillAlpha);
+      canvas.drawPath(path, fillPaint);
+
+      strokePaint
+        ..color = isCurrentKec
+            ? Colors.white
+            : (isDrilled
+                ? Colors.blueGrey.withAlpha(55)
+                : riskColor.withAlpha(205))
+        ..strokeWidth = isCurrentKec ? 2.8 : 1.1;
+      canvas.drawPath(path, strokePaint);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _DistrictPolygonPainter oldDelegate) {
-    return oldDelegate.fillColor != fillColor || oldDelegate.strokeColor != strokeColor || oldDelegate.glow != glow;
+  bool shouldRepaint(covariant _AllDistrictsPainter oldDelegate) {
+    return oldDelegate.activeKecamatanId != activeKecamatanId ||
+        oldDelegate.selectedKecamatanId != selectedKecamatanId ||
+        oldDelegate.isDrilled != isDrilled ||
+        oldDelegate.kecById != kecById;
   }
 }
 
 class _BandarLampungBasemapPainter extends CustomPainter {
+  const _BandarLampungBasemapPainter();
+
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()..color = const Color(0xFF1E293B).withAlpha(90)..strokeWidth = 0.8;
+    final gridPaint = Paint()
+      ..color = const Color(0xFF1E293B).withAlpha(75)
+      ..strokeWidth = 0.7;
     const step = 50.0;
     for (double x = 0; x < size.width; x += step) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
@@ -706,7 +923,9 @@ class _BandarLampungBasemapPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    final seaPaint = Paint()..color = const Color(0xFF0369A1).withAlpha(65)..style = PaintingStyle.fill;
+    final seaPaint = Paint()
+      ..color = const Color(0xFF0369A1).withAlpha(55)
+      ..style = PaintingStyle.fill;
     final seaPath = Path()
       ..moveTo(290, 715)
       ..lineTo(360, 790)
@@ -722,17 +941,25 @@ class _BandarLampungBasemapPainter extends CustomPainter {
       ..close();
     canvas.drawPath(seaPath, seaPaint);
 
-    final seaCoastlinePaint = Paint()..color = const Color(0xFF38BDF8).withAlpha(150)..style = PaintingStyle.stroke..strokeWidth = 1.5;
+    final seaCoastlinePaint = Paint()
+      ..color = const Color(0xFF38BDF8).withAlpha(130)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
     canvas.drawPath(seaPath, seaCoastlinePaint);
 
     final textPainter = TextPainter(
       text: const TextSpan(
         text: 'PERAIRAN TELUK LAMPUNG (SELAT SUNDA)',
-        style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 2.0),
+        style: TextStyle(
+          color: Color(0xFF38BDF8),
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 2.0,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    textPainter.paint(canvas, const Offset(380, 830));
+    textPainter.paint(canvas, const Offset(375, 830));
   }
 
   @override
@@ -744,7 +971,11 @@ class _LegendRow extends StatelessWidget {
   final String label;
   final bool isCircle;
 
-  const _LegendRow({required this.color, required this.label, this.isCircle = false});
+  const _LegendRow({
+    required this.color,
+    required this.label,
+    this.isCircle = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -752,8 +983,8 @@ class _LegendRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: isCircle ? 10 : 12,
-          height: isCircle ? 10 : 8,
+          width: isCircle ? 9 : 12,
+          height: isCircle ? 9 : 8,
           decoration: BoxDecoration(
             color: color,
             shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
@@ -761,7 +992,10 @@ class _LegendRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        Text(label, style: const TextStyle(color: Colors.white, fontSize: 9.5)),
+        Text(
+          label,
+          style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 10),
+        ),
       ],
     );
   }
@@ -771,23 +1005,37 @@ class _MapControlButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final bool isActive;
 
-  const _MapControlButton({required this.icon, required this.tooltip, required this.onTap});
+  const _MapControlButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.isActive = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: const Color(0xFF0F172A),
+        color: isActive ? const Color(0xFF0284C7) : const Color(0xFF0F172A),
         borderRadius: BorderRadius.circular(8),
         elevation: 4,
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: onTap,
-          child: Padding(
+          child: Container(
             padding: const EdgeInsets.all(8),
-            child: Icon(icon, color: Colors.white, size: 18),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isActive
+                    ? const Color(0xFF38BDF8)
+                    : const Color(0xFF334155),
+              ),
+            ),
+            child: Icon(icon, color: Colors.white, size: 17),
           ),
         ),
       ),
@@ -795,104 +1043,540 @@ class _MapControlButton extends StatelessWidget {
   }
 }
 
-class _SelectedKecamatanCard extends StatelessWidget {
+class _RegionInspectorPanel extends StatelessWidget {
   final KecamatanData kecamatan;
+  final List<KelurahanData> kelurahanList;
   final KelurahanData? activeKelurahan;
+  final List<PatientProfile> patientList;
+  final List<CaseRecord> caseRecords;
+  final Map<String, FaskesData> faskesById;
   final bool isSmall;
-  final MapDrillLevel drillLevel;
+  final bool isPublicGuest;
   final Function(KelurahanData) onDrillToKelurahan;
+  final VoidCallback onBackToKecamatan;
   final VoidCallback onClose;
 
-  const _SelectedKecamatanCard({
+  const _RegionInspectorPanel({
     required this.kecamatan,
-    this.activeKelurahan,
+    required this.kelurahanList,
+    required this.activeKelurahan,
+    required this.patientList,
+    required this.caseRecords,
+    required this.faskesById,
     required this.isSmall,
-    required this.drillLevel,
+    required this.isPublicGuest,
     required this.onDrillToKelurahan,
+    required this.onBackToKecamatan,
     required this.onClose,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isKelLevel = activeKelurahan != null;
+    final riskLevel =
+        isKelLevel ? activeKelurahan!.riskLevel : kecamatan.riskLevel;
+    final riskColor = _InteractiveGisMapState._getRiskColor(riskLevel);
+
+    // Filter pasien dan kasus di kelurahan terpilih
+    final kelPatients = isKelLevel
+        ? patientList
+            .where(
+              (p) =>
+                  p.kecamatanId == kecamatan.id &&
+                  (p.kelurahanId == activeKelurahan!.id ||
+                      p.kelurahanNama.toLowerCase() ==
+                          activeKelurahan!.nama.toLowerCase()),
+            )
+            .toList()
+        : const <PatientProfile>[];
+
+    final linkedPatientIds = {for (final p in kelPatients) p.id};
+    final extraCases = isKelLevel
+        ? caseRecords
+            .where(
+              (c) =>
+                  c.kecamatanId == kecamatan.id &&
+                  c.kelurahan.toLowerCase() ==
+                      activeKelurahan!.nama.toLowerCase() &&
+                  (c.patientId == null ||
+                      !linkedPatientIds.contains(c.patientId)),
+            )
+            .toList()
+        : const <CaseRecord>[];
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: isSmall ? 265 : 310,
+        maxHeight: isSmall ? 340 : 540,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F172A).withAlpha(245),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF334155)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(140),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Header
+              Row(
+                children: [
+                  if (isKelLevel)
+                    IconButton(
+                      tooltip: 'Kembali ke Kec. ${kecamatan.nama}',
+                      icon: const Icon(
+                        Icons.arrow_back,
+                        color: Color(0xFF38BDF8),
+                        size: 16,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: onBackToKecamatan,
+                    ),
+                  if (isKelLevel) const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isKelLevel
+                              ? 'Kel. ${activeKelurahan!.nama}'
+                              : 'Kec. ${kecamatan.nama}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                        Text(
+                          isKelLevel
+                              ? 'Kec. ${kecamatan.nama} • Tingkat Desa/Kelurahan'
+                              : '${kelurahanList.length} Kelurahan / Desa',
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white60,
+                      size: 16,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: onClose,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // Metric grid
+              Row(
+                children: [
+                  Expanded(
+                    child: _metricTile(
+                      'Total Kasus',
+                      '${isKelLevel ? activeKelurahan!.jumlahKasus : kecamatan.jumlahKasus}',
+                      riskColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _metricTile(
+                      'Penduduk',
+                      '${isKelLevel ? activeKelurahan!.jumlahPenduduk : kecamatan.jumlahPenduduk}',
+                      const Color(0xFF38BDF8),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _metricTile(
+                      'Zonasi',
+                      riskLevel == RiskLevel.high
+                          ? 'Merah'
+                          : (riskLevel == RiskLevel.medium
+                              ? 'Oranye'
+                              : 'Hijau'),
+                      riskColor,
+                    ),
+                  ),
+                ],
+              ),
+
+              const Divider(color: Color(0xFF1E293B), height: 18),
+
+              // Konten berdasarkan level
+              if (!isKelLevel) ...[
+                const Text(
+                  'Pilih Kelurahan / Desa untuk cek pasien:',
+                  style: TextStyle(
+                    color: Color(0xFFCBD5E1),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...kelurahanList.map((kel) {
+                  final kColor =
+                      _InteractiveGisMapState._getRiskColor(kel.riskLevel);
+                  return InkWell(
+                    onTap: () => onDrillToKelurahan(kel),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B).withAlpha(170),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: kColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Kel. ${kel.nama}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            '${kel.jumlahKasus} kasus',
+                            style: TextStyle(
+                              color: kColor,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.chevron_right,
+                            color: Color(0xFF64748B),
+                            size: 14,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ] else ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Pasien Terdata (${kelPatients.length + extraCases.length})',
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (isPublicGuest)
+                      const Text(
+                        'De-identifikasi',
+                        style: TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 9.5,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (kelPatients.isEmpty && extraCases.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E293B).withAlpha(120),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'Belum ada data individu pasien yang ditautkan ke kelurahan ini pada sesi ini (hanya data agregat wilayah).',
+                      style: TextStyle(color: Colors.white60, fontSize: 10.5),
+                    ),
+                  )
+                else ...[
+                  ...kelPatients.map(
+                    (p) => _buildPatientTile(context, p),
+                  ),
+                  ...extraCases.map(
+                    (c) => _buildCaseTile(c),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metricTile(String label, String value, Color accent) {
     return Container(
-      width: isSmall ? 230 : 270,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A).withAlpha(245),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF38BDF8), width: 1.2),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withAlpha(128), blurRadius: 14, offset: const Offset(0, 4)),
-        ],
+        color: const Color(0xFF1E293B).withAlpha(160),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF334155)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  activeKelurahan != null ? 'Kel. ${activeKelurahan!.nama}' : 'Kec. ${kecamatan.nama}',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12.5),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close, color: Colors.white70, size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                onPressed: onClose,
-              ),
-            ],
+          Text(
+            label,
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 9),
           ),
-          const Divider(color: Color(0xFF334155), height: 10),
-          if (activeKelurahan != null) ...[
-            _infoRow('Tingkat Wilayah:', 'Kelurahan Administrasi'),
-            _infoRow('Kecamatan Induk:', kecamatan.nama),
-            _infoRow('Akumulasi Kasus:', '${activeKelurahan!.jumlahKasus} Kasus TB'),
-            _infoRow('Jumlah Penduduk:', '${activeKelurahan!.jumlahPenduduk} Jiwa'),
-            _infoRow(
-              'Zonasi Kelurahan:',
-              activeKelurahan!.riskLevel == RiskLevel.high
-                  ? 'ZONA MERAH (Tinggi)'
-                  : (activeKelurahan!.riskLevel == RiskLevel.medium ? 'ZONA ORANYE (Sedang)' : 'ZONA HIJAU (Rendah)'),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              color: accent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
             ),
-          ] else ...[
-            _infoRow('Tingkat Wilayah:', 'Kecamatan (20 di BDL)'),
-            _infoRow('Akumulasi Kasus:', '${kecamatan.jumlahKasus} Kasus TB'),
-            _infoRow('Jumlah Penduduk:', '${kecamatan.jumlahPenduduk} Jiwa'),
-            _infoRow('Laju Insidensi:', '${kecamatan.caseRatePer10k.toStringAsFixed(1)} / 10k'),
-            _infoRow(
-              'Zonasi Kecamatan:',
-              kecamatan.riskLevel == RiskLevel.high
-                  ? 'ZONA MERAH'
-                  : (kecamatan.riskLevel == RiskLevel.medium ? 'ZONA ORANYE' : 'ZONA HIJAU'),
-            ),
-            const SizedBox(height: 4),
-            const Text('Daftar Kelurahan:', style: TextStyle(color: Colors.white60, fontSize: 9.5)),
-            Text(
-              kecamatan.daftarKelurahan.join(', '),
-              style: TextStyle(color: Colors.grey.shade300, fontSize: 9.0),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
       ),
     );
   }
 
-  Widget _infoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1.5),
+  Widget _buildPatientTile(BuildContext context, PatientProfile p) {
+    final sColor = _statusColor(p.status);
+    final faskesName = faskesById[p.facilityId]?.nama ?? p.facilityId;
+
+    return InkWell(
+      onTap: isPublicGuest ? null : () => _showPatientQuickModal(context, p, faskesName),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E293B).withAlpha(180),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFF334155)),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 14,
+              backgroundColor: sColor.withAlpha(35),
+              child: Text(
+                p.jenisKelamin,
+                style: TextStyle(
+                  color: sColor,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isPublicGuest ? p.kodePasien : p.namaLengkap,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '${p.kodePasien} • ${p.usia} th • ${p.status.label}',
+                    style: TextStyle(color: sColor, fontSize: 9.5),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            if (!isPublicGuest)
+              const Icon(
+                Icons.open_in_new,
+                color: Color(0xFF38BDF8),
+                size: 14,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCaseTile(CaseRecord c) {
+    final sColor = _statusColor(c.status);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B).withAlpha(140),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF334155)),
+      ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Colors.white60, fontSize: 9.5)),
-          Text(value, style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold)),
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: sColor.withAlpha(30),
+            child: Text(
+              c.jenisKelamin,
+              style: TextStyle(
+                color: sColor,
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.kodeKasus,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '${c.usia} th • ${c.status.label}',
+                  style: TextStyle(color: sColor, fontSize: 9.5),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  void _showPatientQuickModal(
+    BuildContext context,
+    PatientProfile p,
+    String faskesName,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F172A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            const Icon(Icons.person_pin, color: Color(0xFF38BDF8)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                p.namaLengkap,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _detailLine('Kode TB', p.kodePasien),
+            _detailLine('NIK', p.nikMasked),
+            if (p.noRm != null) _detailLine('No. RM SIMRS', p.noRm!),
+            _detailLine('Usia / Gender', '${p.usia} th / ${p.jenisKelamin}'),
+            _detailLine('Domisili', 'Kel. ${p.kelurahanNama}, Kec. ${kecamatan.nama}'),
+            _detailLine('Faskes', faskesName),
+            _detailLine('Status Terapi', p.status.label),
+            _detailLine('Hasil Awal', p.hasilBtaAwal),
+            _detailLine('PMO', '${p.pmoNama} (${p.pmoKontak})'),
+            _detailLine(
+              'Jadwal Obat Aktif',
+              '${p.medicationSchedules.length} item obat',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tutup', style: TextStyle(color: Colors.white70)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailLine(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _statusColor(CaseStatus status) {
+    switch (status) {
+      case CaseStatus.pengobatanIntensif:
+        return Colors.blueAccent;
+      case CaseStatus.pengobatanLanjutan:
+        return Colors.tealAccent;
+      case CaseStatus.sembuh:
+        return Colors.greenAccent;
+      case CaseStatus.putusObat:
+        return Colors.amberAccent;
+      case CaseStatus.meninggal:
+        return Colors.redAccent;
+    }
   }
 }

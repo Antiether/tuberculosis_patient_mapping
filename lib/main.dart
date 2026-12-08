@@ -45,11 +45,14 @@ class MainRoutingScreen extends StatefulWidget {
 class _MainRoutingScreenState extends State<MainRoutingScreen> {
   UserAccount? _currentUser;
 
+  late List<UserAccount> _userList;
   late List<KecamatanData> _kecamatanList;
   late List<KelurahanData> _kelurahanList;
   late List<FaskesData> _faskesList;
   late List<CaseRecord> _caseRecords;
   late List<PatientProfile> _patientList;
+  late List<HospitalPatientRecord> _hospitalApiDatabase;
+  final List<AuditLogEntry> _auditLogs = [];
 
   RealTimeUpdateLog? _latestLog;
   KecamatanData? _selectedKecamatan;
@@ -57,16 +60,49 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
   @override
   void initState() {
     super.initState();
+    _userList = MockDataRepository.getMockUsers();
     _kecamatanList = MockDataRepository.getInitialKecamatanList();
     _kelurahanList = MockDataRepository.getInitialKelurahanList();
     _faskesList = MockDataRepository.getInitialFaskesList();
     _caseRecords = MockDataRepository.getInitialCaseRecords();
     _patientList = MockDataRepository.getInitialPatients();
+    _hospitalApiDatabase = MockDataRepository.getHospitalPatientApiMock();
+    _auditLogs.add(
+      AuditLogEntry(
+        id: 'audit_init',
+        timestamp: DateTime.now(),
+        actorUsername: 'system',
+        actorRole: 'SYSTEM',
+        action: 'Inisialisasi Sistem',
+        detail:
+            'Database sementara RSUD Dr. H. Abdul Moeloek & Dinkes Bandar Lampung dimuat (${_userList.length} akun, ${_patientList.length} pasien).',
+      ),
+    );
+  }
+
+  void _addAuditLog(String action, String detail, {UserAccount? actor}) {
+    final user = actor ?? _currentUser;
+    _auditLogs.insert(
+      0,
+      AuditLogEntry(
+        id: 'audit_${DateTime.now().microsecondsSinceEpoch}',
+        timestamp: DateTime.now(),
+        actorUsername: user?.username ?? 'guest',
+        actorRole: user?.role.name.toUpperCase() ?? 'PUBLIC',
+        action: action,
+        detail: detail,
+      ),
+    );
   }
 
   void _handleLoginSuccess(UserAccount user) {
     setState(() {
       _currentUser = user;
+      _addAuditLog(
+        'Login Sistem',
+        '${user.fullName} masuk sebagai ${user.role.title}',
+        actor: user,
+      );
     });
   }
 
@@ -178,16 +214,57 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
   }
 
   void _handleAddNewCase(CaseRecord newCase, int latensiMs) {
+    final patientId =
+        newCase.patientId ?? 'patient_${DateTime.now().millisecondsSinceEpoch}';
+    final newPatient = PatientProfile(
+      id: patientId,
+      kodePasien: newCase.kodeKasus,
+      namaLengkap: 'Pasien ${newCase.kodeKasus}',
+      nikMasked: '187101******${1000 + _patientList.length}',
+      usia: newCase.usia,
+      jenisKelamin: newCase.jenisKelamin,
+      kecamatanId: newCase.kecamatanId,
+      kelurahanId: newCase.kelurahanId ?? 'kel_default',
+      kelurahanNama: newCase.kelurahan,
+      facilityId: newCase.faskesId,
+      status: newCase.status,
+      tanggalMulai: newCase.tanggalDiagnosis,
+      beratBadanKg: 52.0,
+      hasilBtaAwal: 'BTA Positif (+2)',
+      pmoNama: 'Keluarga Pasien',
+      pmoKontak: '0812-xxxx-xxxx',
+      medicationSchedules: [
+        MedicationSchedule(
+          id: 'med_${DateTime.now().millisecondsSinceEpoch}',
+          patientId: patientId,
+          medicineName: 'Kombipak OAT Kategori 1 (4FDC)',
+          dosage: '4 Tablet',
+          instruction: 'Diminum pagi hari 1 jam sebelum makan.',
+          timeSlot: '06:30 WIB',
+          phase: 'Fase Intensif',
+          totalDays: 60,
+          currentDay: 1,
+          isTakenToday: false,
+        ),
+      ],
+    );
+    _handleAddPatientAndCase(newCase, newPatient, latensiMs);
+  }
+
+  void _handleAddPatientAndCase(
+    CaseRecord newCase,
+    PatientProfile newPatient,
+    int latensiMs,
+  ) {
     setState(() {
       _caseRecords.insert(0, newCase);
+      _patientList.insert(0, newPatient);
 
-      // Sinkronisasi data agregat ke kecamatan
       final idx = _kecamatanList.indexWhere((k) => k.id == newCase.kecamatanId);
       if (idx != -1) {
         _kecamatanList[idx].jumlahKasus += 1;
       }
 
-      // Sinkronisasi data agregat ke kelurahan jika ada
       final kelIdx = _kelurahanList.indexWhere(
         (k) => k.nama.toLowerCase() == newCase.kelurahan.toLowerCase(),
       );
@@ -195,59 +272,101 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
         _kelurahanList[kelIdx].jumlahKasus += 1;
       }
 
-      // Tambahkan ke pasien mock jika didaftarkan
-      _patientList.insert(
-        0,
-        PatientProfile(
-          id: 'patient_${DateTime.now().millisecondsSinceEpoch}',
-          kodePasien: newCase.kodeKasus,
-          namaLengkap: 'Pasien ${newCase.kodeKasus}',
-          nikMasked: '187101******${1000 + _patientList.length}',
-          usia: newCase.usia,
-          jenisKelamin: newCase.jenisKelamin,
-          kecamatanId: newCase.kecamatanId,
-          kelurahanId: newCase.kelurahanId ?? 'kel_default',
-          kelurahanNama: newCase.kelurahan,
-          facilityId: newCase.faskesId,
-          status: newCase.status,
-          tanggalMulai: newCase.tanggalDiagnosis,
-          beratBadanKg: 52.0,
-          hasilBtaAwal: 'BTA Positif (+2)',
-          pmoNama: 'Keluarga Pasien',
-          pmoKontak: '0812-xxxx-xxxx',
-          medicationSchedules: [
-            MedicationSchedule(
-              id: 'med_${DateTime.now().millisecondsSinceEpoch}',
-              patientId: 'patient_${DateTime.now().millisecondsSinceEpoch}',
-              medicineName: 'Kombipak OAT Kategori 1 (4FDC)',
-              dosage: '4 Tablet',
-              instruction: 'Diminum pagi hari 1 jam sebelum makan.',
-              timeSlot: '06:30 WIB',
-              phase: 'Fase Intensif',
-              totalDays: 60,
-              currentDay: 1,
-              isTakenToday: false,
-            ),
-          ],
-        ),
-      );
-
+      final kecName = idx != -1 ? _kecamatanList[idx].nama : newCase.kecamatanId;
       _latestLog = RealTimeUpdateLog(
         timestamp: DateTime.now(),
-        aksi: 'Input Kasus Baru (${newCase.kodeKasus})',
-        detail:
-            'Kecamatan: ${_kecamatanList[idx].nama}, Kelurahan: ${newCase.kelurahan}',
+        aksi: 'Registrasi Kasus (${newCase.kodeKasus})',
+        detail: 'Kecamatan: $kecName, Kelurahan: ${newCase.kelurahan}',
         latensiMs: latensiMs,
+      );
+      _addAuditLog(
+        'Registrasi Pasien & Kasus TB',
+        '${newPatient.namaLengkap} (${newCase.kodeKasus}) • Kel. ${newCase.kelurahan}',
       );
     });
   }
 
-  void _handleUpdatePatient(PatientProfile updated) {
+  void _handleUpdatePatient(PatientProfile updated, {String? auditAction}) {
     setState(() {
       final index = _patientList.indexWhere((p) => p.id == updated.id);
       if (index != -1) {
         _patientList[index] = updated;
       }
+      // Sinkronkan status & atribut ke CaseRecord terkait
+      final caseIdx = _caseRecords.indexWhere((c) => c.patientId == updated.id);
+      if (caseIdx != -1) {
+        _caseRecords[caseIdx].status = updated.status;
+        _caseRecords[caseIdx].usia = updated.usia;
+        _caseRecords[caseIdx].jenisKelamin = updated.jenisKelamin;
+        _caseRecords[caseIdx].kecamatanId = updated.kecamatanId;
+        _caseRecords[caseIdx].kelurahan = updated.kelurahanNama;
+        _caseRecords[caseIdx].faskesId = updated.facilityId;
+      }
+      _addAuditLog(
+        auditAction ?? 'Pembaruan Data Pasien',
+        '${updated.namaLengkap} (${updated.kodePasien}) • Status: ${updated.status.label}',
+      );
+    });
+  }
+
+  void _handleDeletePatient(PatientProfile patient) {
+    setState(() {
+      _patientList.removeWhere((p) => p.id == patient.id);
+      final removedCases =
+          _caseRecords.where((c) => c.patientId == patient.id).toList();
+      _caseRecords.removeWhere((c) => c.patientId == patient.id);
+
+      if (removedCases.isNotEmpty) {
+        final idx = _kecamatanList.indexWhere(
+          (k) => k.id == patient.kecamatanId,
+        );
+        if (idx != -1 && _kecamatanList[idx].jumlahKasus > 0) {
+          _kecamatanList[idx].jumlahKasus -= 1;
+        }
+        final kelIdx = _kelurahanList.indexWhere(
+          (k) => k.nama.toLowerCase() == patient.kelurahanNama.toLowerCase(),
+        );
+        if (kelIdx != -1 && _kelurahanList[kelIdx].jumlahKasus > 0) {
+          _kelurahanList[kelIdx].jumlahKasus -= 1;
+        }
+      }
+      _addAuditLog(
+        'Hapus Data Pasien',
+        'Menghapus pasien ${patient.namaLengkap} (${patient.kodePasien})',
+      );
+    });
+  }
+
+  void _handleAddUser(UserAccount newUser) {
+    setState(() {
+      _userList.add(newUser);
+      _addAuditLog(
+        'Tambah Akun Pengguna',
+        'Menambahkan akun "${newUser.username}" (${newUser.role.title})',
+      );
+    });
+  }
+
+  void _handleUpdateUser(UserAccount updatedUser) {
+    setState(() {
+      final idx = _userList.indexWhere((u) => u.id == updatedUser.id);
+      if (idx != -1) {
+        _userList[idx] = updatedUser;
+      }
+      _addAuditLog(
+        'Perbarui Akun Pengguna',
+        'Memperbarui akun "${updatedUser.username}" (${updatedUser.role.title})',
+      );
+    });
+  }
+
+  void _handleDeleteUser(UserAccount user) {
+    setState(() {
+      _userList.removeWhere((u) => u.id == user.id);
+      _addAuditLog(
+        'Hapus Akun Pengguna',
+        'Menghapus akun "${user.username}" (${user.role.title})',
+      );
     });
   }
 
@@ -263,6 +382,10 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
             p.medicationSchedules[sIndex].isTakenToday = true;
             p.medicationSchedules[sIndex].takenAt = DateTime.now();
           }
+          _addAuditLog(
+            'Konfirmasi Minum Obat',
+            '${p.namaLengkap} mengonfirmasi konsumsi ${schedule.medicineName}',
+          );
         }
       }
     });
@@ -273,6 +396,7 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
     // 1. Jika belum login dan bukan mode guest, tampilkan halaman Login
     if (_currentUser == null) {
       return LoginView(
+        users: _userList,
         onLoginSuccess: _handleLoginSuccess,
         onContinueAsGuest: _handleContinueAsGuest,
       );
@@ -283,15 +407,23 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
       case UserRole.admin:
         return AdminView(
           currentUser: _currentUser!,
+          userList: _userList,
+          auditLogs: _auditLogs,
           kecamatanList: _kecamatanList,
+          kelurahanList: _kelurahanList,
           faskesList: _faskesList,
           caseRecords: _caseRecords,
           patientList: _patientList,
+          hospitalApiDatabase: _hospitalApiDatabase,
           latestLog: _latestLog,
           selectedKecamatan: _selectedKecamatan,
           onSelectKecamatan: _handleSelectKecamatan,
           onSelectFaskes: _handleSelectFaskes,
           onAddCase: _handleAddNewCase,
+          onAddPatientAndCase: _handleAddPatientAndCase,
+          onAddUser: _handleAddUser,
+          onUpdateUser: _handleUpdateUser,
+          onDeleteUser: _handleDeleteUser,
           onLogout: _handleLogout,
         );
 
@@ -303,11 +435,14 @@ class _MainRoutingScreenState extends State<MainRoutingScreen> {
           faskesList: _faskesList,
           caseRecords: _caseRecords,
           patientList: _patientList,
+          hospitalApiDatabase: _hospitalApiDatabase,
           selectedKecamatan: _selectedKecamatan,
           onSelectKecamatan: _handleSelectKecamatan,
           onSelectFaskes: _handleSelectFaskes,
           onAddCase: _handleAddNewCase,
+          onAddPatientAndCase: _handleAddPatientAndCase,
           onUpdatePatient: _handleUpdatePatient,
+          onDeletePatient: _handleDeletePatient,
           onLogout: _handleLogout,
         );
 

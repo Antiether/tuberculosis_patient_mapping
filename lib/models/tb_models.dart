@@ -143,13 +143,13 @@ class FaskesData {
 class MedicationSchedule {
   final String id;
   final String patientId;
-  final String medicineName;
-  final String dosage;
-  final String instruction;
-  final String timeSlot;
-  final String phase;
-  final int totalDays;
-  final int currentDay;
+  String medicineName;
+  String dosage;
+  String instruction;
+  String timeSlot;
+  String phase;
+  int totalDays;
+  int currentDay;
   bool isTakenToday;
   DateTime? takenAt;
 
@@ -171,20 +171,22 @@ class MedicationSchedule {
 class PatientProfile {
   final String id;
   final String kodePasien;
-  final String namaLengkap;
-  final String nikMasked;
-  final int usia;
-  final String jenisKelamin; // 'L' / 'P'
-  final String kecamatanId;
-  final String kelurahanId;
-  final String kelurahanNama;
-  final String facilityId;
+  String namaLengkap;
+  String nikMasked;
+  String? nikFull;
+  String? noRm;
+  int usia;
+  String jenisKelamin; // 'L' / 'P'
+  String kecamatanId;
+  String kelurahanId;
+  String kelurahanNama;
+  String facilityId;
   CaseStatus status;
   final DateTime tanggalMulai;
-  final double beratBadanKg;
-  final String hasilBtaAwal;
-  final String pmoNama; // Pengawas Menelan Obat
-  final String pmoKontak;
+  double beratBadanKg;
+  String hasilBtaAwal;
+  String pmoNama; // Pengawas Menelan Obat
+  String pmoKontak;
   final List<MedicationSchedule> medicationSchedules;
 
   PatientProfile({
@@ -192,6 +194,8 @@ class PatientProfile {
     required this.kodePasien,
     required this.namaLengkap,
     required this.nikMasked,
+    this.nikFull,
+    this.noRm,
     required this.usia,
     required this.jenisKelamin,
     required this.kecamatanId,
@@ -208,19 +212,52 @@ class PatientProfile {
   });
 }
 
+/// Data pasien dari SIMRS / API RSUD Dr. H. Abdul Moeloek (Simulasi API Lookup NIK / Scan KTP)
+class HospitalPatientRecord {
+  final String nik;
+  final String noRm;
+  final String namaLengkap;
+  final String tanggalLahir;
+  final int usia;
+  final String jenisKelamin;
+  final String kecamatanId;
+  final String kelurahanId;
+  final String kelurahanNama;
+  final String alamatLengkap;
+  final String noTelepon;
+  final double beratBadanKg;
+  final String riwayatKlinis;
+
+  const HospitalPatientRecord({
+    required this.nik,
+    required this.noRm,
+    required this.namaLengkap,
+    required this.tanggalLahir,
+    required this.usia,
+    required this.jenisKelamin,
+    required this.kecamatanId,
+    required this.kelurahanId,
+    required this.kelurahanNama,
+    required this.alamatLengkap,
+    required this.noTelepon,
+    required this.beratBadanKg,
+    required this.riwayatKlinis,
+  });
+}
+
 class CaseRecord {
   final String id;
   final String kodeKasus;
   final String? patientId;
-  final String kecamatanId;
-  final String? kelurahanId;
-  final String kelurahan;
-  final int usia;
-  final String jenisKelamin; // 'L' / 'P'
+  String kecamatanId;
+  String? kelurahanId;
+  String kelurahan;
+  int usia;
+  String jenisKelamin; // 'L' / 'P'
   CaseStatus status;
   final DateTime tanggalDiagnosis;
-  final String faskesId;
-  final String catatan;
+  String faskesId;
+  String catatan;
 
   CaseRecord({
     required this.id,
@@ -249,5 +286,23 @@ class RealTimeUpdateLog {
     required this.aksi,
     required this.detail,
     required this.latensiMs,
+  });
+}
+
+class AuditLogEntry {
+  final String id;
+  final DateTime timestamp;
+  final String actorUsername;
+  final String actorRole;
+  final String action;
+  final String detail;
+
+  AuditLogEntry({
+    required this.id,
+    required this.timestamp,
+    required this.actorUsername,
+    required this.actorRole,
+    required this.action,
+    required this.detail,
   });
 }
