@@ -20,15 +20,22 @@ void main() {
       MaterialApp(
         home: AdminView(
           currentUser: users.firstWhere((user) => user.role == UserRole.admin),
+          userList: users,
+          auditLogs: const [],
           kecamatanList: MockDataRepository.getInitialKecamatanList(),
           faskesList: MockDataRepository.getInitialFaskesList(),
           caseRecords: MockDataRepository.getInitialCaseRecords(),
           patientList: MockDataRepository.getInitialPatients(),
+          hospitalApiDatabase: MockDataRepository.getHospitalPatientApiMock(),
           latestLog: null,
           selectedKecamatan: null,
           onSelectKecamatan: (_) {},
           onSelectFaskes: (_) {},
           onAddCase: (_, _) {},
+          onAddPatientAndCase: (_, _, _) {},
+          onAddUser: (_) {},
+          onUpdateUser: (_) {},
+          onDeleteUser: (_) {},
           onLogout: () {},
         ),
       ),
@@ -37,6 +44,7 @@ void main() {
 
     expect(find.text('Peta'), findsOneWidget);
     expect(find.text('Statistik'), findsOneWidget);
+    expect(find.text('Akun'), findsOneWidget);
   });
 
   testWidgets('petugas view provides an area map tab', (
@@ -54,11 +62,14 @@ void main() {
           faskesList: MockDataRepository.getInitialFaskesList(),
           caseRecords: MockDataRepository.getInitialCaseRecords(),
           patientList: MockDataRepository.getInitialPatients(),
+          hospitalApiDatabase: MockDataRepository.getHospitalPatientApiMock(),
           selectedKecamatan: null,
           onSelectKecamatan: (_) {},
           onSelectFaskes: (_) {},
           onAddCase: (_, _) {},
-          onUpdatePatient: (_) {},
+          onAddPatientAndCase: (_, _, _) {},
+          onUpdatePatient: (_, {auditAction}) {},
+          onDeletePatient: (_) {},
           onLogout: () {},
         ),
       ),

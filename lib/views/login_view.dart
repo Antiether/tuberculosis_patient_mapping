@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import '../models/tb_models.dart';
-import '../data/mock_data.dart';
 
 class LoginView extends StatefulWidget {
+  final List<UserAccount> users;
   final Function(UserAccount) onLoginSuccess;
   final VoidCallback onContinueAsGuest;
 
   const LoginView({
     super.key,
+    required this.users,
     required this.onLoginSuccess,
     required this.onContinueAsGuest,
   });
@@ -22,8 +23,6 @@ class _LoginViewState extends State<LoginView> {
   bool _obscurePassword = true;
   String? _errorMessage;
 
-  final List<UserAccount> _mockUsers = MockDataRepository.getMockUsers();
-
   @override
   void dispose() {
     _usernameController.dispose();
@@ -37,7 +36,7 @@ class _LoginViewState extends State<LoginView> {
 
     setState(() => _errorMessage = null);
 
-    final match = _mockUsers.firstWhere(
+    final match = widget.users.firstWhere(
       (u) => u.username.toLowerCase() == user.toLowerCase() && u.password == pass,
       orElse: () => UserAccount(
         id: '',
@@ -106,7 +105,7 @@ class _LoginViewState extends State<LoginView> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Dinas Kesehatan Kota Bandar Lampung • Surveilans Real-Time',
+                  'RSUD Dr. H. Abdul Moeloek • Dinkes Kota Bandar Lampung',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                 ),
@@ -284,21 +283,21 @@ class _LoginViewState extends State<LoginView> {
                       ),
                       const SizedBox(height: 8),
 
-                      // Role 2: Petugas Faskes
+                      // Role 2: Petugas Faskes RSUD Abdul Moeloek
                       _DemoRoleCard(
-                        roleTitle: '2. Petugas Kesehatan (Puskesmas Simpur)',
-                        username: 'petugas_simpur',
+                        roleTitle: '2. Petugas Kesehatan (RSUD Dr. H. Abdul Moeloek)',
+                        username: 'petugas_rsudam',
                         password: 'petugas123',
                         badgeColor: const Color(0xFF34D399),
                         icon: Icons.medical_services_rounded,
-                        description: 'Manajemen pasien wilayah, jadwal obat (OAT), pantau kepatuhan harian.',
-                        onTap: () => _quickFill('petugas_simpur', 'petugas123'),
+                        description: 'Registrasi pasien (NIK / Scan KTP SIMRS), manajemen pasien & jadwal obat OAT.',
+                        onTap: () => _quickFill('petugas_rsudam', 'petugas123'),
                       ),
                       const SizedBox(height: 8),
 
                       // Role 3: Pasien TB
                       _DemoRoleCard(
-                        roleTitle: '3. Pasien TB (Ahmad S. - Rawat Jalan)',
+                        roleTitle: '3. Pasien TB (Ahmad S. - Poli TB RSUD Abdul Moeloek)',
                         username: 'pasien_ahmad',
                         password: 'pasien123',
                         badgeColor: const Color(0xFFF59E0B),

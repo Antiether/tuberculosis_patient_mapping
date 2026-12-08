@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/tb_models.dart';
-import '../widgets/case_simulation_modal.dart';
 import '../widgets/interactive_gis_map.dart';
+import '../widgets/patient_registration_modal.dart';
 
 class PetugasView extends StatefulWidget {
   final UserAccount currentUser;
@@ -10,11 +10,14 @@ class PetugasView extends StatefulWidget {
   final List<FaskesData> faskesList;
   final List<CaseRecord> caseRecords;
   final List<PatientProfile> patientList;
+  final List<HospitalPatientRecord> hospitalApiDatabase;
   final KecamatanData? selectedKecamatan;
   final Function(KecamatanData?) onSelectKecamatan;
   final Function(FaskesData) onSelectFaskes;
   final Function(CaseRecord, int latensiMs) onAddCase;
-  final Function(PatientProfile) onUpdatePatient;
+  final Function(CaseRecord, PatientProfile, int latensiMs) onAddPatientAndCase;
+  final Function(PatientProfile, {String? auditAction}) onUpdatePatient;
+  final Function(PatientProfile) onDeletePatient;
   final VoidCallback onLogout;
 
   const PetugasView({
@@ -25,11 +28,14 @@ class PetugasView extends StatefulWidget {
     required this.faskesList,
     required this.caseRecords,
     required this.patientList,
+    required this.hospitalApiDatabase,
     required this.selectedKecamatan,
     required this.onSelectKecamatan,
     required this.onSelectFaskes,
     required this.onAddCase,
+    required this.onAddPatientAndCase,
     required this.onUpdatePatient,
+    required this.onDeletePatient,
     required this.onLogout,
   });
 
@@ -57,8 +63,9 @@ class _PetugasViewState extends State<PetugasView>
 
   @override
   Widget build(BuildContext context) {
-    // Filter pasien faskes petugas
-    final faskesId = widget.currentUser.facilityId ?? 'faskes_simpur';
+    // Filter pasien faskes petugas (default RSUD Dr. H. Abdul Moeloek)
+    final faskesId =
+        widget.currentUser.facilityId ?? 'faskes_rsud_abdul_moeloek';
     final facilityPatients = widget.patientList.where((p) {
       if (p.facilityId != faskesId) return false;
       if (_filterStatus != null && p.status != _filterStatus) return false;
@@ -175,11 +182,15 @@ class _PetugasViewState extends State<PetugasView>
         children: [
           InteractiveGisMap(
             kecamatanList: widget.kecamatanList,
+            kelurahanList: widget.kelurahanList,
             faskesList: widget.faskesList,
+            patientList: widget.patientList,
+            caseRecords: widget.caseRecords,
             selectedKecamatan: widget.selectedKecamatan,
             onSelectKecamatan: widget.onSelectKecamatan,
             onSelectFaskes: widget.onSelectFaskes,
             isCompact: true,
+            isPublicGuest: false,
           ),
           // Tab 1: Manajemen Pasien Faskes
           _buildPatientListTab(facilityPatients),
@@ -392,6 +403,17 @@ class _PetugasViewState extends State<PetugasView>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
+                                IconButton(
+                                  tooltip: 'Hapus Pasien',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Color(0xFFF87171),
+                                    size: 18,
+                                  ),
+                                  onPressed: () =>
+                                      _confirmDeletePatient(context, p),
+                                ),
+                                const SizedBox(width: 4),
                                 OutlinedButton.icon(
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: const Color(0xFF38BDF8),
@@ -407,7 +429,7 @@ class _PetugasViewState extends State<PetugasView>
                                       _showEditStatusDialog(context, p),
                                   icon: const Icon(Icons.edit_note, size: 14),
                                   label: const Text(
-                                    'Ubah Status Terapi',
+                                    'Edit Data & Status',
                                     style: TextStyle(fontSize: 10.5),
                                   ),
                                 ),
@@ -424,9 +446,9 @@ class _PetugasViewState extends State<PetugasView>
                                   onPressed: () =>
                                       _showPatientScheduleDialog(context, p),
                                   icon: const Icon(Icons.medication, size: 14),
-                                  label: const Text(
-                                    'Atur Jadwal OAT',
-                                    style: TextStyle(fontSize: 10.5),
+                                  label: Text(
+                                    'Atur Obat (${p.medicationSchedules.length})',
+                                    style: const TextStyle(fontSize: 10.5),
                                   ),
                                 ),
                               ],
@@ -516,9 +538,34 @@ class _PetugasViewState extends State<PetugasView>
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  'Pengawas Menelan Obat (PMO): ${p.pmoNama} (${p.pmoKontak})',
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'PMO: ${p.pmoNama} (${p.pmoKontak})',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _showPatientScheduleDialog(context, p),
+                      icon: const Icon(
+                        Icons.medication_liquid,
+                        size: 14,
+                        color: Color(0xFF38BDF8),
+                      ),
+                      label: const Text(
+                        'Kelola Obat',
+                        style: TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 ...schedules.map((s) {
@@ -635,18 +682,66 @@ class _PetugasViewState extends State<PetugasView>
   }
 
   void _showAddPatientDialog(BuildContext context) {
+    final defaultFaskes =
+        widget.currentUser.facilityId ?? 'faskes_rsud_abdul_moeloek';
     showDialog(
       context: context,
-      builder: (ctx) => CaseSimulationModal(
+      builder: (ctx) => PatientRegistrationModal(
         kecamatanList: widget.kecamatanList,
+        kelurahanList: widget.kelurahanList,
         faskesList: widget.faskesList,
-        onCaseAdded: widget.onAddCase,
+        hospitalApiDatabase: widget.hospitalApiDatabase,
+        defaultFacilityId: defaultFaskes,
+        onRegistered: widget.onAddPatientAndCase,
+      ),
+    );
+  }
+
+  void _confirmDeletePatient(BuildContext context, PatientProfile patient) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F172A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Hapus Data Pasien?',
+          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+        ),
+        content: Text(
+          'Data pasien "${patient.namaLengkap}" (${patient.kodePasien}) dan jadwal obatnya akan dihapus dari sesi ini.',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () {
+              widget.onDeletePatient(patient);
+              Navigator.of(ctx).pop();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: const Color(0xFFDC2626),
+                  content: Text('Pasien ${patient.namaLengkap} dihapus.'),
+                ),
+              );
+            },
+            child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+          ),
+        ],
       ),
     );
   }
 
   void _showEditStatusDialog(BuildContext context, PatientProfile patient) {
     CaseStatus selectedStatus = patient.status;
+    final namaCtrl = TextEditingController(text: patient.namaLengkap);
+    final beratCtrl = TextEditingController(text: '${patient.beratBadanKg}');
+    final btaCtrl = TextEditingController(text: patient.hasilBtaAwal);
+    final pmoNamaCtrl = TextEditingController(text: patient.pmoNama);
+    final pmoKontakCtrl = TextEditingController(text: patient.pmoKontak);
 
     showDialog(
       context: context,
@@ -658,43 +753,59 @@ class _PetugasViewState extends State<PetugasView>
               borderRadius: BorderRadius.circular(14),
             ),
             title: Text(
-              'Perbarui Status Terapi: ${patient.namaLengkap}',
+              'Edit Data & Status: ${patient.kodePasien}',
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: FontWeight.bold,
               ),
             ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Pilih Status Terapi Baru Pasien:',
-                  style: TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<CaseStatus>(
-                  initialValue: selectedStatus,
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                  decoration: InputDecoration(
-                    fillColor: const Color(0xFF1E293B),
-                    filled: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _dlgField('Nama Lengkap Pasien:', namaCtrl),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Status Terapi TB:',
+                      style: TextStyle(color: Colors.white70, fontSize: 11),
                     ),
-                  ),
-                  items: CaseStatus.values
-                      .map(
-                        (s) => DropdownMenuItem(value: s, child: Text(s.label)),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) setDlgState(() => selectedStatus = val);
-                  },
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<CaseStatus>(
+                      initialValue: selectedStatus,
+                      dropdownColor: const Color(0xFF1E293B),
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        fillColor: const Color(0xFF1E293B),
+                        filled: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      items: CaseStatus.values
+                          .map(
+                            (s) => DropdownMenuItem(value: s, child: Text(s.label)),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setDlgState(() => selectedStatus = val);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    _dlgField('Berat Badan (kg):', beratCtrl, isNumber: true),
+                    const SizedBox(height: 10),
+                    _dlgField('Hasil Pemeriksaan Awal (BTA/TCM):', btaCtrl),
+                    const SizedBox(height: 10),
+                    _dlgField('Nama PMO:', pmoNamaCtrl),
+                    const SizedBox(height: 10),
+                    _dlgField('Kontak PMO:', pmoKontakCtrl),
+                  ],
                 ),
-              ],
+              ),
             ),
             actions: [
               TextButton(
@@ -709,14 +820,28 @@ class _PetugasViewState extends State<PetugasView>
                   backgroundColor: const Color(0xFF0284C7),
                 ),
                 onPressed: () {
-                  setState(() => patient.status = selectedStatus);
-                  widget.onUpdatePatient(patient);
+                  setState(() {
+                    patient.namaLengkap = namaCtrl.text.trim().isEmpty
+                        ? patient.namaLengkap
+                        : namaCtrl.text.trim();
+                    patient.status = selectedStatus;
+                    patient.beratBadanKg =
+                        double.tryParse(beratCtrl.text.trim()) ??
+                            patient.beratBadanKg;
+                    patient.hasilBtaAwal = btaCtrl.text.trim();
+                    patient.pmoNama = pmoNamaCtrl.text.trim();
+                    patient.pmoKontak = pmoKontakCtrl.text.trim();
+                  });
+                  widget.onUpdatePatient(
+                    patient,
+                    auditAction: 'Edit Data & Status Pasien',
+                  );
                   Navigator.of(ctx).pop();
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       backgroundColor: const Color(0xFF059669),
                       content: Text(
-                        'Status pasien ${patient.namaLengkap} berhasil diperbarui ke ${selectedStatus.label}.',
+                        'Data pasien ${patient.namaLengkap} diperbarui (${selectedStatus.label}).',
                       ),
                     ),
                   );
@@ -739,67 +864,407 @@ class _PetugasViewState extends State<PetugasView>
   ) {
     showDialog(
       context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          return AlertDialog(
+            backgroundColor: const Color(0xFF0F172A),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            title: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Kelola Jadwal Obat (OAT)',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        '${patient.namaLengkap} (${patient.kodePasien})',
+                        style: const TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () async {
+                    final added = await _showAddOrEditMedicationDialog(
+                      context,
+                      patientId: patient.id,
+                    );
+                    if (added != null) {
+                      setDlgState(() {
+                        patient.medicationSchedules.add(added);
+                      });
+                      widget.onUpdatePatient(
+                        patient,
+                        auditAction: 'Tambah Jadwal Obat (${added.medicineName})',
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.add, size: 14),
+                  label: const Text('Tambah Obat', style: TextStyle(fontSize: 10.5)),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 460,
+              child: patient.medicationSchedules.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 20),
+                      child: Center(
+                        child: Text(
+                          'Belum ada jadwal obat untuk pasien ini.\nKlik "Tambah Obat" untuk menjadwalkan OAT.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white60, fontSize: 11.5),
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: patient.medicationSchedules.map((s) {
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: s.isTakenToday
+                                    ? const Color(0xFF10B981).withAlpha(110)
+                                    : const Color(0xFF334155),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        s.medicineName,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Dosis: ${s.dosage} • ${s.timeSlot}',
+                                        style: const TextStyle(
+                                          color: Color(0xFF38BDF8),
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${s.phase} (Hari ${s.currentDay}/${s.totalDays})',
+                                        style: const TextStyle(
+                                          color: Color(0xFF94A3B8),
+                                          fontSize: 9.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        s.instruction,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 9.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Edit Obat',
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    color: Color(0xFF38BDF8),
+                                    size: 17,
+                                  ),
+                                  onPressed: () async {
+                                    final edited =
+                                        await _showAddOrEditMedicationDialog(
+                                      context,
+                                      patientId: patient.id,
+                                      existing: s,
+                                    );
+                                    if (edited != null) {
+                                      setDlgState(() {
+                                        s.medicineName = edited.medicineName;
+                                        s.dosage = edited.dosage;
+                                        s.timeSlot = edited.timeSlot;
+                                        s.instruction = edited.instruction;
+                                        s.phase = edited.phase;
+                                        s.totalDays = edited.totalDays;
+                                        s.currentDay = edited.currentDay;
+                                      });
+                                      widget.onUpdatePatient(
+                                        patient,
+                                        auditAction:
+                                            'Edit Jadwal Obat (${s.medicineName})',
+                                      );
+                                    }
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Hapus Obat',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Color(0xFFF87171),
+                                    size: 17,
+                                  ),
+                                  onPressed: () {
+                                    final medName = s.medicineName;
+                                    setDlgState(() {
+                                      patient.medicationSchedules.removeWhere(
+                                        (item) => item.id == s.id,
+                                      );
+                                    });
+                                    widget.onUpdatePatient(
+                                      patient,
+                                      auditAction: 'Hapus Jadwal Obat ($medName)',
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text(
+                  'Selesai',
+                  style: TextStyle(color: Color(0xFF38BDF8)),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<MedicationSchedule?> _showAddOrEditMedicationDialog(
+    BuildContext context, {
+    required String patientId,
+    MedicationSchedule? existing,
+  }) async {
+    final nameCtrl = TextEditingController(
+      text: existing?.medicineName ?? 'Kombipak OAT Kategori 1 (4FDC)',
+    );
+    final dosageCtrl = TextEditingController(
+      text: existing?.dosage ?? '4 Tablet Sekaligus',
+    );
+    final timeCtrl = TextEditingController(
+      text: existing?.timeSlot ?? '06:30 WIB (Pagi)',
+    );
+    final phaseCtrl = TextEditingController(
+      text: existing?.phase ?? 'Fase Intensif (2 Bulan Pertama)',
+    );
+    final instCtrl = TextEditingController(
+      text: existing?.instruction ??
+          'Diminum pagi hari 1 jam sebelum sarapan dengan air putih.',
+    );
+    final totalDaysCtrl = TextEditingController(
+      text: '${existing?.totalDays ?? 60}',
+    );
+    final currentDayCtrl = TextEditingController(
+      text: '${existing?.currentDay ?? 1}',
+    );
+
+    const presets = [
+      'Kombipak OAT Kategori 1 (4FDC)',
+      'OAT Kategori 1 Lanjutan (2FDC)',
+      'Vitamin B6 (Piridoksin)',
+      'Etambutol 400 mg',
+      'Pirazinamid 500 mg',
+      'Levofloxacin 500 mg',
+    ];
+
+    return showDialog<MedicationSchedule>(
+      context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: Text(
-          'Jadwal OAT: ${patient.namaLengkap}',
+          existing == null ? 'Tambah Obat ke Jadwal' : 'Edit Jadwal Obat',
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 13,
+            fontSize: 13.5,
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ...patient.medicationSchedules.map(
-              (s) => Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (existing == null) ...[
+                  const Text(
+                    'Pilih Cepat Obat OAT / Pendukung:',
+                    style: TextStyle(color: Colors.white70, fontSize: 10.5),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets
+                        .map(
+                          (p) => ActionChip(
+                            backgroundColor: const Color(0xFF1E293B),
+                            side: const BorderSide(color: Color(0xFF334155)),
+                            label: Text(
+                              p,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                            onPressed: () => nameCtrl.text = p,
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                _dlgField('Nama Obat:', nameCtrl),
+                const SizedBox(height: 8),
+                Row(
                   children: [
-                    Text(
-                      s.medicineName,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 11.5,
+                    Expanded(child: _dlgField('Dosis:', dosageCtrl)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _dlgField('Waktu Minum:', timeCtrl)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _dlgField('Fase Terapi:', phaseCtrl),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _dlgField(
+                        'Hari Ke-:',
+                        currentDayCtrl,
+                        isNumber: true,
                       ),
                     ),
-                    Text(
-                      'Dosis: ${s.dosage} (${s.timeSlot})',
-                      style: const TextStyle(
-                        color: Color(0xFF38BDF8),
-                        fontSize: 10,
-                      ),
-                    ),
-                    Text(
-                      s.instruction,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 9.5,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _dlgField(
+                        'Total Hari:',
+                        totalDaysCtrl,
+                        isNumber: true,
                       ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 8),
+                _dlgField('Instruksi Pemakaian:', instCtrl, maxLines: 2),
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Tutup', style: TextStyle(color: Colors.white70)),
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF059669),
+            ),
+            onPressed: () {
+              if (nameCtrl.text.trim().isEmpty) return;
+              Navigator.of(ctx).pop(
+                MedicationSchedule(
+                  id: existing?.id ??
+                      'med_${DateTime.now().microsecondsSinceEpoch}',
+                  patientId: patientId,
+                  medicineName: nameCtrl.text.trim(),
+                  dosage: dosageCtrl.text.trim(),
+                  instruction: instCtrl.text.trim(),
+                  timeSlot: timeCtrl.text.trim(),
+                  phase: phaseCtrl.text.trim(),
+                  totalDays: int.tryParse(totalDaysCtrl.text.trim()) ?? 60,
+                  currentDay: int.tryParse(currentDayCtrl.text.trim()) ?? 1,
+                  isTakenToday: existing?.isTakenToday ?? false,
+                  takenAt: existing?.takenAt,
+                ),
+              );
+            },
+            child: Text(
+              existing == null ? 'Tambahkan' : 'Simpan',
+              style: const TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _dlgField(
+    String label,
+    TextEditingController controller, {
+    bool isNumber = false,
+    int maxLines = 1,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+        ),
+        const SizedBox(height: 4),
+        TextField(
+          controller: controller,
+          keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+          maxLines: maxLines,
+          style: const TextStyle(color: Colors.white, fontSize: 12),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 9,
+            ),
+            filled: true,
+            fillColor: const Color(0xFF1E293B),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: Color(0xFF334155)),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
